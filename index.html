@@ -228,6 +228,7 @@
           </div>
           <div class="card">
             <h2 class="section-title">給油履歴</h2>
+            <div id="fuelSummary" style="margin-bottom:14px;"></div>
             <div class="list-wrap" id="fuelList"></div>
           </div>
         </div>
@@ -293,6 +294,7 @@
                 <tr>
                   <th>使用者</th>
                   <th class="text-right">累計距離</th>
+                  <th class="text-right">給油合計</th>
                 </tr>
               </thead>
               <tbody id="personDistanceTable"></tbody>
@@ -308,13 +310,14 @@
             <canvas id="monthlyDistanceChart"></canvas>
           </div>
           <div style="overflow:auto;">
-            <table style="min-width:320px;">
+            <table style="min-width:400px;">
               <thead>
                 <tr>
                   <th>月</th>
                   <th class="text-right">たくま</th>
                   <th class="text-right">ぴ</th>
                   <th class="text-right">二人</th>
+                  <th class="text-right">給油合計</th>
                 </tr>
               </thead>
               <tbody id="monthlyDistanceTable"></tbody>
@@ -532,6 +535,28 @@
       return monthly;
     }
 
+    function aggregatePersonFuel() {
+      const totals = { "たくま": 0, "ぴ": 0, "二人": 0 };
+      state.fuelLogs.forEach(x => {
+        if (totals[x.user_name] !== undefined) totals[x.user_name] += Number(x.amount) || 0;
+      });
+      return totals;
+    }
+
+    function aggregateMonthlyFuel() {
+      const monthly = {};
+      state.fuelLogs.forEach(x => {
+        const key = String(x.date || "").slice(0, 7);
+        if (!key) return;
+        monthly[key] = (monthly[key] || 0) + (Number(x.amount) || 0);
+      });
+      return monthly;
+    }
+
+    function yen(n) {
+      return `¥${Number(n || 0).toLocaleString()}`;
+    }
+
     function renderStats() {
       const reservations = filteredReservations();
       const totalDistance = reservations.reduce((sum, r) => sum + (calcDistance(r) || 0), 0);
@@ -683,12 +708,21 @@
 
     function renderFuelList() {
       const el = document.getElementById("fuelList");
+      const summaryEl = document.getElementById("fuelSummary");
       const rows = [...state.fuelLogs].reverse();
 
       if (!rows.length) {
+        summaryEl.innerHTML = "";
         el.innerHTML = `<div class="empty">給油記録はまだありません。</div>`;
         return;
       }
+
+      const fuelTotals = aggregatePersonFuel();
+      const fuelAll = PEOPLE.reduce((sum, name) => sum + fuelTotals[name], 0);
+      summaryEl.innerHTML = `
+        <div style="font-size:22px;font-weight:700;">合計 ${yen(fuelAll)}<span class="muted" style="font-size:14px;font-weight:400;">(${rows.length}回)</span></div>
+        <div class="muted" style="margin-top:4px;">${PEOPLE.map(name => `${name} ${yen(fuelTotals[name])}`).join(" / ")}</div>
+      `;
 
       el.innerHTML = rows.map(item => `
         <div class="item-card">
@@ -735,12 +769,22 @@
 
     function renderDistanceTablesAndCharts() {
       const personTotals = aggregatePersonDistance();
+      const personFuel = aggregatePersonFuel();
+      const distanceAll = PEOPLE.reduce((sum, name) => sum + personTotals[name], 0);
+      const fuelAll = PEOPLE.reduce((sum, name) => sum + personFuel[name], 0);
       document.getElementById("personDistanceTable").innerHTML = PEOPLE.map(name => `
         <tr>
           <td>${name}</td>
           <td class="text-right">${personTotals[name]} km</td>
+          <td class="text-right">${yen(personFuel[name])}</td>
         </tr>
-      `).join("");
+      `).join("") + `
+        <tr style="font-weight:700;">
+          <td>合計</td>
+          <td class="text-right">${distanceAll} km</td>
+          <td class="text-right">${yen(fuelAll)}</td>
+        </tr>
+      `;
 
       const personCtx = document.getElementById("personDistanceChart");
       if (personDistanceChart) personDistanceChart.destroy();
@@ -761,7 +805,12 @@
       });
 
       const monthly = aggregateMonthlyDistance();
-      const months = Object.keys(monthly).sort();
+      const monthlyFuel = aggregateMonthlyFuel();
+      // 給油だけある月も表に出すため、両方の月をまとめる
+      const months = [...new Set([...Object.keys(monthly), ...Object.keys(monthlyFuel)])].sort();
+      months.forEach(month => {
+        if (!monthly[month]) monthly[month] = { "たくま": 0, "ぴ": 0, "二人": 0 };
+      });
       document.getElementById("monthlyDistanceTable").innerHTML = months.length
         ? months.map(month => `
           <tr>
@@ -769,9 +818,10 @@
             <td class="text-right">${monthly[month]["たくま"]} km</td>
             <td class="text-right">${monthly[month]["ぴ"]} km</td>
             <td class="text-right">${monthly[month]["二人"]} km</td>
+            <td class="text-right">${yen(monthlyFuel[month])}</td>
           </tr>
         `).join("")
-        : `<tr><td colspan="4" class="empty">データがありません。</td></tr>`;
+        : `<tr><td colspan="5" class="empty">データがありません。</td></tr>`;
 
       const monthCtx = document.getElementById("monthlyDistanceChart");
       if (monthlyDistanceChart) monthlyDistanceChart.destroy();
