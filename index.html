@@ -75,6 +75,7 @@
     table{width:100%;border-collapse:collapse;background:#fff}
     th,td{padding:10px;border-bottom:1px solid var(--line)}
     th{text-align:left}
+    .settle-table th,.settle-table td{padding:10px 5px;font-size:14px}
     .text-right{text-align:right}
     .chart-wrap{position:relative;min-height:260px}
     @media (max-width:980px){
@@ -325,6 +326,27 @@
           </div>
         </div>
       </div>
+    </div>
+
+    <div class="card" style="margin-top:20px;">
+      <h2 class="section-title">給油の精算(走行距離で按分)</h2>
+      <div id="fuelSettleRate" class="muted" style="margin-bottom:10px;"></div>
+      <div style="overflow:auto;">
+        <table class="settle-table" style="white-space:nowrap;">
+          <thead>
+            <tr>
+              <th></th>
+              <th class="text-right">距離(km)</th>
+              <th class="text-right">負担額</th>
+              <th class="text-right">給油額</th>
+              <th class="text-right">差額</th>
+            </tr>
+          </thead>
+          <tbody id="fuelSettleTable"></tbody>
+        </table>
+      </div>
+      <div class="muted" style="margin-top:8px;font-size:13px;">負担額＝距離×1kmあたりの単価。差額がプラスなら払いすぎ、マイナスなら足りない分</div>
+      <div id="fuelSettleResult" style="margin-top:12px;font-size:18px;font-weight:700;"></div>
     </div>
 
     <div class="summary-row">
@@ -842,6 +864,59 @@
       });
     }
 
+    // 給油額の合計を走行距離で割って1kmあたりの単価を出し、
+    // 各自の走行距離ぶんの負担額と、実際に払った給油額との差を出す。
+    // 「二人」の距離と給油額は、たくまとぴに半分ずつ足す。
+    function renderFuelSettlement() {
+      const SOLO = ["たくま", "ぴ"];
+      const dist = aggregatePersonDistance();
+      const fuel = aggregatePersonFuel();
+
+      const km = {}, paid = {};
+      SOLO.forEach(name => {
+        km[name] = dist[name] + dist["二人"] / 2;
+        paid[name] = fuel[name] + fuel["二人"] / 2;
+      });
+
+      const totalKm = km["たくま"] + km["ぴ"];
+      const totalFuel = paid["たくま"] + paid["ぴ"];
+      const rateEl = document.getElementById("fuelSettleRate");
+      const tableEl = document.getElementById("fuelSettleTable");
+      const resultEl = document.getElementById("fuelSettleResult");
+
+      if (!totalKm || !totalFuel) {
+        rateEl.textContent = "走行距離か給油の記録がまだないので計算できません。";
+        tableEl.innerHTML = "";
+        resultEl.textContent = "";
+        return;
+      }
+
+      const perKm = totalFuel / totalKm;
+      rateEl.textContent = `給油合計 ${yen(totalFuel)} ÷ 走行距離 ${totalKm.toLocaleString()}km = 1kmあたり ${perKm.toFixed(1)}円 (「二人」の分は半分ずつ加算)`;
+
+      const rows = SOLO.map(name => {
+        const share = Math.round(km[name] * perKm);
+        const diff = Math.round(paid[name]) - share; // プラスなら払いすぎ
+        return { name, share, diff };
+      });
+
+      tableEl.innerHTML = rows.map(r => `
+        <tr>
+          <td>${r.name}</td>
+          <td class="text-right">${Math.round(km[r.name]).toLocaleString()}</td>
+          <td class="text-right">${yen(r.share)}</td>
+          <td class="text-right">${yen(Math.round(paid[r.name]))}</td>
+          <td class="text-right" style="font-weight:700;">${r.diff >= 0 ? "+" : "−"}${yen(Math.abs(r.diff))}</td>
+        </tr>
+      `).join("");
+
+      const over = rows.find(r => r.diff > 0);
+      const under = rows.find(r => r.diff < 0);
+      resultEl.textContent = over && under
+        ? `${under.name} → ${over.name} に ${yen(Math.round((over.diff - under.diff) / 2))} 払うとちょうど`
+        : "ちょうど精算できています";
+    }
+
     function renderAll() {
       renderStats();
       renderCalendar();
@@ -849,6 +924,7 @@
       renderFuelList();
       renderExpenseList();
       renderDistanceTablesAndCharts();
+      renderFuelSettlement();
     }
 
     async function deleteReservation(id) {
